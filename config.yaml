@@ -1,0 +1,37 @@
+# 服务配置：监听地址与端口
+server:
+  host: 127.0.0.1          # 只监听本机，避免暴露到校园网
+  port: 8000               # 与学校网关反代端口对应
+  request_timeout_s: 5     # 单请求硬超时，防止慢请求堆积
+
+# 本地模型配置：地址与模型名绝不写死在代码里
+llm:
+  provider: ollama         # 固定 local 提供商
+  base_url: http://127.0.0.1:11434   # 必须是本机，启动时强校验，非本机拒绝启动
+  model: qwen2.5:7b-instruct         # 本地已拉取的模型名
+  temperature: 0.1         # 低温度，减少解释发散
+  max_tokens: 220          # 解释文本上限，控制延迟
+  timeout_s: 4             # 超时后走降级
+
+# 知识图谱
+kg:
+  db_path: ./data/kg.db    # SQLite 文件位置
+  stale_minutes: 15        # 对齐秦芮口径：15 分钟更新，超期标待刷新
+  on_date: "2026-03-02"    # 判定日：规则版本与场地状态都按这一天判定（试点回放用）
+
+# 数据红线
+privacy:
+  student_salt: ${STUDENT_SALT}      # 从环境变量注入，不入库不入日志
+  retention_days: 90                 # 傅景口径：评价记录暂存 90 天
+
+# 预置会话（试点期）：token 由运维签发，角色 / 本人 / 所带班级全部来自服务端。
+# 学生只登记学号，系统启动时用 STUDENT_SALT 算成 student_ref，明文不入日志。
+sessions:
+  - {token: dev-student-a,  name: 学生A,       role: student,    student_id: "20240101"}
+  - {token: dev-student-b,  name: 学生B,       role: student,    student_id: "20240102"}
+  - {token: dev-student-c,  name: 学生C,       role: student,    student_id: "20240103"}
+  - {token: dev-counselor,  name: 林亦舟,     role: counselor,  class_ids: [CS24-1]}
+  - {token: dev-scheduler,  name: 唐映秋,     role: scheduler}
+  - {token: dev-engineer,   name: 秦芮,       role: engineer}
+  - {token: dev-director,   name: 顾明岚,     role: director}
+  - {token: dev-quality,    name: 傅景,       role: quality}

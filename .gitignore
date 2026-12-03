@@ -1,0 +1,8 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+
+# 本地运行期数据（由 scripts/seed_kg.py 生成）
+data/*.db
