@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>排课选课冲突前置校验 · 预检演示</title>
+<style>
+  :root { color-scheme: light; }
+  body { font-family: -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; margin: 0; background: #f5f6f8; color: #1f2329; }
+  header { background: #1f3a5f; color: #fff; padding: 14px 24px; }
+  header h1 { font-size: 18px; margin: 0; }
+  header span { opacity: .8; font-size: 12px; margin-left: 10px; }
+  main { display: grid; grid-template-columns: 360px 1fr; gap: 16px; padding: 20px 24px; }
+  .card { background: #fff; border-radius: 8px; padding: 16px; box-shadow: 0 1px 3px rgba(0,0,0,.06); }
+  label { display: block; font-size: 13px; margin: 10px 0 4px; color: #5c6370; }
+  select, input[type=text] { width: 100%; padding: 8px; border: 1px solid #d5d9e0; border-radius: 6px; font-size: 14px; box-sizing: border-box; }
+  .offer { display: flex; align-items: center; gap: 8px; font-size: 13px; margin: 4px 0; }
+  button { margin-top: 14px; width: 100%; padding: 10px; border: 0; border-radius: 6px; background: #1f3a5f; color: #fff; font-size: 14px; cursor: pointer; }
+  button:disabled { opacity: .5; cursor: wait; }
+  pre { background: #0f172a; color: #e2e8f0; padding: 12px; border-radius: 6px; font-size: 12px; overflow: auto; max-height: 70vh; margin: 0; white-space: pre-wrap; }
+  .verdict { border-left: 4px solid #2da44e; padding: 8px 12px; background: #f0fff4; margin-bottom: 12px; white-space: pre-wrap; font-size: 14px; line-height: 1.6; }
+  .verdict.warn { border-color: #d29922; background: #fff8c5; }
+  .verdict.manual { border-color: #cf222e; background: #ffebe9; }
+  .meta { font-size: 12px; color: #6e7781; margin: 8px 0; }
+</style>
+</head>
+<body>
+<header><h1>排课选课冲突前置校验系统 <span>MVP · 只读核对，不替学生选课</span></h1></header>
+<main>
+  <section class="card">
+    <label>当前身份（服务端预置会话）</label>
+    <select id="token"></select>
+    <label>学生（试点专业）</label>
+    <select id="student"></select>
+    <label>拟选开课班（2025-2026-2）</label>
+    <div id="offerings"></div>
+    <label>一句话需求（可选，走 P1 解析；模型不可用时为 null）</label>
+    <input id="query" type="text" placeholder="例如：我想换到周三下午的课" maxlength="200">
+    <button id="go">提交预检</button>
+  </section>
+  <section class="card">
+    <div id="verdict"></div>
+    <div class="meta" id="meta"></div>
+    <pre id="raw">等待提交…</pre>
+  </section>
+</main>
+<script>
+const SESSIONS = [
+  ["dev-student-a", "学生A（student）"], ["dev-student-b", "学生B（student）"], ["dev-student-c", "学生C（student）"],
+  ["dev-counselor", "林亦舟（辅导员，CS24-1）"], ["dev-scheduler", "唐映秋（排课专员）"],
+  ["dev-engineer", "秦芮（工程师）"], ["dev-director", "顾明岚（主任）"], ["dev-quality", "傅景（质量）"]
+];
+const STUDENTS = {}; // 由 /api/v1/students 填充（仅哈希，不含学号）
+const OFFERINGS = ["DS-01","DS-02","PF-01","PF-02","PF-03","OS-01","OS-02","CN-01","AI-01","DM-01"];
+
+const $ = (id) => document.getElementById(id);
+SESSIONS.forEach(([v, t]) => $ ("token").add(new Option(t, v)));
+OFFERINGS.forEach(o => {
+  const row = document.createElement("label");
+  row.className = "offer";
+  row.innerHTML = `<input type="checkbox" value="offering:${o}"> ${o}`;
+  $("offerings").appendChild(row);
+});
+
+async function loadStudents() {
+  const r = await fetch("/api/v1/students", { headers: { Authorization: "Bearer " + $("token").value } });
+  const j = await r.json();
+  if (!j.ok) { $("student").innerHTML = ""; return; }
+  $("student").innerHTML = "";
+  j.data.forEach(s => $("student").add(new Option(`${s.label} · ${s.class_id}`, s.student_ref)));
+}
+$("token").addEventListener("change", loadStudents);
+
+$("go").addEventListener("click", async () => {
+  const ids = [...document.querySelectorAll("#offerings input:checked")].map(i => i.value);
+  if (!ids.length || !$("student").value) { $("verdict").textContent = "请先选择学生和至少一个开课班"; return; }
+  $("go").disabled = true;
+  try {
+    const body = { student_ref: $("student").value, term: "2025-2026-2", offering_ids: ids };
+    if ($("query").value.trim()) body.query_text = $("query").value.trim();
+    const r = await fetch("/api/v1/precheck", {
+      method: "POST", headers: { "Content-Type": "application/json", Authorization: "Bearer " + $("token").value },
+      body: JSON.stringify(body)
+    });
+    const j = await r.json();
+    $("raw").textContent = `HTTP ${r.status}\n` + JSON.stringify(j, null, 2);
+    if (!j.ok) { $("verdict").className = "verdict manual"; $("verdict").textContent = `${j.error.code}：${j.error.msg}`; $("meta").textContent = ""; return; }
+    const d = j.data;
+    if (d.blocked) { $("verdict").className = "verdict manual"; $("verdict").textContent = d.reply; $("meta").textContent = `已拦截（类别 ${d.category}）`; return; }
+    $("verdict").className = "verdict" + (d.need_confirm ? " manual" : d.conflicts.length ? " warn" : "");
+    $("verdict").textContent = d.explanation;
+    $("meta").textContent = `冲突 ${d.conflicts.length} 条 · 替代 ${d.alternatives.length} 条 · 解释来源：${d.explanation_source === "model" ? "本地模型" : "规则模板（降级）"} · 数据版本 ${d.data_version}` +
+      (d.handoff ? ` · 交接单 ${d.handoff.biz_no}（${d.handoff.status}）` : "") + (d.intent ? ` · 意图 ${JSON.stringify(d.intent)}` : "");
+  } finally { $("go").disabled = false; }
+});
+loadStudents();
+</script>
+</body>
+</html>
