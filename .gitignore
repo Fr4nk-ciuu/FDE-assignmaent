@@ -3,6 +3,23 @@ __pycache__/
 *.pyc
 .venv/
 .pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+dist/
+build/
+*.egg-info/
 
 # 本地运行期数据（由 scripts/seed_kg.py 生成）
 data/*.db
+data/*.db-journal
+*.db
+
+# 本地环境变量 / 编辑器
+.env
+.env.*
+!.env.example
+.idea/
+.vscode/
+.DS_Store

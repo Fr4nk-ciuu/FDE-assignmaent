@@ -7,6 +7,7 @@ Ollama 不在也能跑：预检自动降级为规则模板，/health 里 llm=fal
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from contextlib import asynccontextmanager
 
@@ -31,6 +32,38 @@ from app.domain.graph.query import GraphQuery
 log = logging.getLogger("precheck")
 
 
+class RequestTimeoutMiddleware:
+    """把 server.request_timeout_s 落实为单请求硬超时（纯 ASGI，避免慢请求堆积）。
+
+    已经开始写响应时不再补发第二个响应，只记录告警，交由上游断开连接。
+    """
+
+    def __init__(self, app, timeout_s: float):
+        self.app = app
+        self.timeout_s = timeout_s
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http" or self.timeout_s <= 0:
+            await self.app(scope, receive, send)
+            return
+        started = False
+
+        async def guarded_send(message):
+            nonlocal started
+            if message["type"] == "http.response.start":
+                started = True
+            await send(message)
+
+        try:
+            await asyncio.wait_for(self.app(scope, receive, guarded_send), timeout=self.timeout_s)
+        except asyncio.TimeoutError:
+            if started:
+                log.warning("请求超过 %ss 且已开始响应，无法改写响应: %s", self.timeout_s, scope.get("path"))
+                return
+            envelope = fail(ErrorCode.UPSTREAM_TIMEOUT.value, f"请求处理超过 {self.timeout_s}s 已被中止")
+            await respond(envelope, ErrorCode.UPSTREAM_TIMEOUT.http)(scope, receive, send)
+
+
 def create_app(settings_path: str | None = None) -> FastAPI:
     settings: Settings = load_settings(settings_path)
 
@@ -44,13 +77,15 @@ def create_app(settings_path: str | None = None) -> FastAPI:
             settings.llm.base_url, settings.llm.model, settings.llm.temperature,
             settings.llm.max_tokens, settings.llm.timeout_s,
         )
-        # 探活失败不算启动失败：整个系统在无模型时仍 100% 返回规则结论（验收标准"模型不可用"）
-        app.state.llm = client if client.ping() else None
+        # 探活失败不算启动失败：整个系统在无模型时仍 100% 返回规则结论（验收标准"模型不可用"）。
+        # 必须同时确认配置里指定的模型已拉取，不能用同名不同 tag 的模型冒充。
+        app.state.llm = client if client.model_available() else None
         log.warning("Ollama %s", "可用" if app.state.llm else "不可用，预检将降级为规则模板")
         yield
 
     app = FastAPI(title="排课选课冲突前置校验系统", version="0.1.0", lifespan=lifespan)
     app.state.settings = settings
+    app.add_middleware(RequestTimeoutMiddleware, timeout_s=settings.request_timeout_s)
 
     @app.exception_handler(AppError)
     async def app_error(_: Request, exc: AppError):
@@ -76,6 +111,8 @@ def create_app(settings_path: str | None = None) -> FastAPI:
             "llm": request.app.state.llm is not None,
             "snapshot": snap,
             "model": settings.llm.model,
+            "request_timeout_s": settings.request_timeout_s,
+            "retention_days": settings.retention_days,
         }))
 
     app.include_router(api_precheck.router, prefix="/api/v1")

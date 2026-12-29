@@ -9,6 +9,8 @@ from .conflict import Conflict
 
 def _clash(a: dict, b: dict) -> bool:
     """两个开课班是否有重叠节次。"""
+    if not a.get("slot") or not b.get("slot"):
+        return False
     wa, pa = a["slot"].split("-")[0], set(a["slot"].split("-")[1:])
     wb, pb = b["slot"].split("-")[0], set(b["slot"].split("-")[1:])
     return wa == wb and bool(pa & pb)

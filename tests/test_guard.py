@@ -110,16 +110,56 @@ def test_scheduler_cannot_sign_quality_arbitration(env):
     client.post("/api/v1/handoff", headers={"Authorization": "Bearer dev-scheduler"}, json={
         "student_ref": A, "term": "2025-2026-2", "offering_ids": ["offering:DS-01"],
         "open_items": "场地待核", "owner": "唐映秋"})
-    # 排课专员 / 质量专员不能代替教务主任签核
-    auth = {"Authorization": "Bearer dev-scheduler"}
-    r = client.patch("/api/v1/handoff/2025-2026-2-SCHED-0001", headers=auth, json={"signed_by": "唐映秋"})
-    assert r.status_code == 200 and r.json()["data"]["signed_by"] is None
-    auth_q = {"Authorization": "Bearer dev-quality"}
-    r = client.patch("/api/v1/handoff/2025-2026-2-SCHED-0001", headers=auth_q, json={"signed_by": "傅景"})
-    assert r.json()["data"]["signed_by"] is None
+    biz = "2025-2026-2-SCHED-0001"
+    # 排课专员 / 质量专员不能代替教务主任签核：必须明确拒绝，不能 200 静默忽略
+    for token, name in (("dev-scheduler", "唐映秋"), ("dev-quality", "傅景")):
+        r = client.patch(f"/api/v1/handoff/{biz}",
+                         headers={"Authorization": f"Bearer {token}"}, json={"signed_by": name})
+        assert r.status_code == 403 and r.json()["error"]["code"] == "FORBIDDEN_SCOPE"
     auth_d = {"Authorization": "Bearer dev-director"}
-    r = client.patch("/api/v1/handoff/2025-2026-2-SCHED-0001", headers=auth_d, json={"signed_by": "顾明岚"})
+    # 主任也不能只签核不闭环
+    r = client.patch(f"/api/v1/handoff/{biz}", headers=auth_d, json={"signed_by": "顾明岚"})
+    assert r.status_code == 400
+    # 推进到待签核，再验证签核身份不可伪造且由服务端生成
+    auth_s = {"Authorization": "Bearer dev-scheduler"}
+    for status in ("处理中", "待签核"):
+        assert client.patch(f"/api/v1/handoff/{biz}", headers=auth_s, json={"status": status}).status_code == 200
+    r = client.patch(f"/api/v1/handoff/{biz}", headers=auth_d,
+                     json={"status": "已闭环", "signed_by": "傅景"})
+    assert r.status_code == 400 and "服务端会话身份" in r.json()["error"]["msg"]
+    r = client.patch(f"/api/v1/handoff/{biz}", headers=auth_d, json={"status": "已闭环"})
+    assert r.status_code == 200
     assert r.json()["data"]["signed_by"] == "顾明岚"
+    assert r.json()["data"]["confirmed_at"]
+
+
+def test_non_director_cannot_close_from_pending_signoff(env):
+    """待签核 → 已闭环 必须经主任终审，排课/质量专员不能自行闭环。"""
+    client, _ = env
+    biz = client.post("/api/v1/handoff", headers={"Authorization": "Bearer dev-scheduler"}, json={
+        "student_ref": A, "term": "2025-2026-2", "offering_ids": ["offering:DS-01"],
+        "open_items": "场地待核", "owner": "唐映秋"}).json()["data"]["biz_no"]
+    auth_s = {"Authorization": "Bearer dev-scheduler"}
+    for status in ("处理中", "待签核"):
+        assert client.patch(f"/api/v1/handoff/{biz}", headers=auth_s, json={"status": status}).status_code == 200
+    for token in ("dev-scheduler", "dev-quality"):
+        r = client.patch(f"/api/v1/handoff/{biz}",
+                         headers={"Authorization": f"Bearer {token}"}, json={"status": "已闭环"})
+        assert r.status_code == 403 and r.json()["error"]["code"] == "FORBIDDEN_SCOPE"
+    assert client.get(f"/api/v1/handoff/{biz}", headers=auth_s).json()["data"]["status"] == "待签核"
+
+
+def test_counselor_cannot_read_or_patch_other_class_handoff(env):
+    """辅导员即使猜到业务编号，也不能读取或修改非本班学生的交接单。"""
+    client, _ = env
+    biz = client.post("/api/v1/handoff", headers={"Authorization": "Bearer dev-scheduler"}, json={
+        "student_ref": C, "term": "2025-2026-2", "offering_ids": ["offering:DS-01"],
+        "open_items": "场地待核", "owner": "唐映秋"}).json()["data"]["biz_no"]
+    auth = {"Authorization": "Bearer dev-counselor"}
+    r = client.get(f"/api/v1/handoff/{biz}", headers=auth)
+    assert r.status_code == 403 and r.json()["error"]["code"] == "FORBIDDEN_SCOPE"
+    r = client.patch(f"/api/v1/handoff/{biz}", headers=auth, json={"status": "处理中"})
+    assert r.status_code == 403 and r.json()["error"]["code"] == "FORBIDDEN_SCOPE"
 
 
 def test_metrics_forbidden_for_scheduler(env):

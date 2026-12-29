@@ -29,6 +29,19 @@ class OllamaClient:
         except (urllib.error.URLError, OSError, ValueError):
             return False
 
+    def model_available(self, timeout: float = 1.5) -> bool:
+        """同时检查服务连通性和指定模型；不能用同名不同 tag 的模型冒充。"""
+        try:
+            with urllib.request.urlopen(f"{self.base_url}/api/tags", timeout=timeout) as resp:
+                if resp.status != 200:
+                    return False
+                models = json.loads(resp.read().decode("utf-8")).get("models", [])
+            names = {m.get("name") for m in models if isinstance(m, dict)}
+            expected = self.model if ":" in self.model else f"{self.model}:latest"
+            return self.model in names or expected in names
+        except (urllib.error.URLError, OSError, ValueError, TypeError):
+            return False
+
     # ---------- 对话 ----------
     def chat(self, system: str, user: str, timeout_s: float | None = None, json_mode: bool = False) -> str:
         """返回模型原文。任何失败（连接 / 超时 / 非 200）都转成 ModelUnavailable。"""

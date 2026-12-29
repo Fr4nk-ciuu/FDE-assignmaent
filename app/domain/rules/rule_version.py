@@ -23,7 +23,19 @@ def check_rule_versions(graph: GraphQuery, offering: dict, on_date: str) -> list
     out: list[Conflict] = []
     for clause_id in clause_ids:
         versions = graph.store.rule_versions_on(clause_id, on_date)
-        if len(versions) <= 1:
+        if not versions:
+            out.append(Conflict(
+                type="rule_version",
+                code="NO_CLAUSE",
+                offering=offering["id"],
+                msg=f"{offering['course_name']}适用条款{clause_id}在{on_date}无生效版本，依据不足，不出建议",
+                basis=[f"条款{clause_id}在判定日无生效版本"],
+                pending=["条款生效版本须专业负责人确认"],
+                manual=True,
+                extra={"clause_id": clause_id, "versions": []},
+            ))
+            continue
+        if len(versions) == 1:
             continue
         out.append(Conflict(
             type="rule_version",

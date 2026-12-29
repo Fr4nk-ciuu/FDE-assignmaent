@@ -63,6 +63,7 @@ class Settings:
     kg: KgConfig
     student_salt: str
     sessions: dict[str, Session]
+    retention_days: int  # privacy.retention_days：评价/审计/事件记录的保留天数
 
 
 def _today() -> str:
@@ -132,4 +133,5 @@ def load_settings(path: str | None = None) -> Settings:
         ),
         student_salt=salt,
         sessions=sessions,
+        retention_days=int(raw.get("privacy", {}).get("retention_days", 90)),
     )

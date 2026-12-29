@@ -12,8 +12,8 @@ from app.domain.graph.query import GraphQuery
 from .conflict import Conflict
 
 
-def check_room_state(graph: GraphQuery, offering: dict) -> Conflict | None:
-    state = graph.room_state(offering["room_id"])
+def check_room_state(graph: GraphQuery, offering: dict, on_date: str) -> Conflict | None:
+    state = graph.room_state(offering["room_id"], on_date)
     if state == "free":
         return None
     if state is None:

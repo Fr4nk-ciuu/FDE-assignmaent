@@ -86,13 +86,13 @@ class GraphQuery:
         return out
 
     # ---------- 场地状态（异常路径 A） ----------
-    def room_state(self, room_id: str | None) -> str | None:
-        """返回 free / occupied / maintenance；没有记录返回 None（= 状态缺失，必须转人工）。"""
+    def room_state(self, room_id: str | None, on_date: str) -> str | None:
+        """返回判定日当天的场地状态；其他日期或缺日期记录均视为状态缺失。"""
         if not room_id:
             return None
         for e in self.store.in_edges(room_id, "ROOM_STATE_OF"):
             src = self.store.node(e["src"])
-            if src:
+            if src and src["props"].get("on_date") == on_date:
                 return src["props"].get("state")
         return None
 
