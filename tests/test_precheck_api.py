@@ -34,11 +34,33 @@ def test_double_conflict_prereq_and_timeslot(env):
     assert sorted(c["code"] for c in d["conflicts"]) == ["PREREQ_NOT_MET", "PREREQ_NOT_MET", "TIMESLOT_CLASH"]
     # 黄金样例 4：两段式，原因覆盖两类
     assert "数据结构" in d["explanation"] and "周三5-6节" in d["explanation"]
-    assert len(d["alternatives"]) == 2
-    assert {a["offering"] for a in d["alternatives"]} == {"DS-02", "OS-02"}
+    # 替代班必须重新过先修：A 缺 CS201，OS-02 同样要求 CS201，不能作为可执行替代
+    assert {a["offering"] for a in d["alternatives"]} == {"DS-02"}
+    assert "OS-02" not in {a["offering"] for a in d["alternatives"]}
     # 解释必须显示原记录与待确认字段
     assert "依据：" in d["explanation"] and "2024-CS-3.3.1" in d["explanation"]
     assert "已帮你" not in d["explanation"]
+
+
+def test_manual_conflict_never_emits_suggestion(env):
+    """人工情形与其他冲突并存时，结构化替代与交接单建议都必须为空。"""
+    client, app = env
+    d = _assert_envelope(precheck(client, "dev-scheduler", C, "offering:DM-01"))["data"]
+    assert d["alternatives"] == [] and d["need_confirm"] is True
+    assert d["handoff"]["suggestion"] == []
+
+
+def test_precheck_rejects_inconsistent_or_duplicate_input(env):
+    client, _ = env
+    # 学期与开课班不一致
+    r = precheck(client, "dev-student-a", A, "offering:DS-01", term="2024-2025-1")
+    assert r.status_code == 400 and "学期" in r.json()["error"]["msg"]
+    # 重复开课班
+    r = precheck(client, "dev-student-a", A, "offering:DS-01", "offering:DS-01")
+    assert r.status_code == 400 and "重复" in r.json()["error"]["msg"]
+    # 不在快照中的学生
+    r = precheck(client, "dev-scheduler", "0" * 64, "offering:DS-01")
+    assert r.status_code == 400 and "学生" in r.json()["error"]["msg"]
 
 
 def test_single_prereq_missing(env):

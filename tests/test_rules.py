@@ -72,13 +72,20 @@ def test_capacity_available(g):
 
 
 def test_room_state_missing_is_manual(g):
-    c = check_room_state(g, g.offering("offering:PF-03"))
+    c = check_room_state(g, g.offering("offering:PF-03"), ON_DATE)
     assert c.code == "ROOM_STATE_MISSING" and c.manual is True
     assert c.pending == ["场地占用状态未同步"]
 
 
 def test_room_state_free(g):
-    assert check_room_state(g, g.offering("offering:DS-01")) is None
+    assert check_room_state(g, g.offering("offering:DS-01"), ON_DATE) is None
+
+
+def test_room_state_of_other_date_is_not_reused(g):
+    """场地状态必须按判定日过滤：拿其他日期的 free 冒充当天结论是不允许的。"""
+    room_id = g.offering("offering:DS-01")["room_id"]
+    assert g.room_state(room_id, ON_DATE) == "free"
+    assert g.room_state(room_id, "2026-03-03") is None
 
 
 # ---------- 规则版本（异常路径 C） ----------

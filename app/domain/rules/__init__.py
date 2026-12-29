@@ -25,7 +25,7 @@ def evaluate(graph: GraphQuery, offering_ids: list[str], student_ref: str, on_da
     conflicts: list[Conflict] = []
     for o in offerings:
         conflicts += check_rule_versions(graph, o, on_date)
-        c = check_room_state(graph, o)
+        c = check_room_state(graph, o, on_date)
         if c:
             conflicts.append(c)
         c = check_prereq(graph, o, passed)

@@ -1,0 +1,4 @@
+# 开发 / 测试依赖；复现环境请用 requirements.lock.txt
+-r requirements.txt
+httpx>=0.27          # 仅 FastAPI TestClient 使用
+pytest>=9.0.3        # 9.0.2 及以前受 GHSA-6w46-j5rx-g56g 影响，9.0.3 修复

@@ -94,6 +94,13 @@ CREATE TABLE IF NOT EXISTS handoffs (
   updated_at         TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS biz_sequences (
+  term       TEXT NOT NULL,
+  role_code  TEXT NOT NULL,
+  last_seq   INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (term, role_code)
+);
+
 CREATE TABLE IF NOT EXISTS audit_log (
   id         INTEGER PRIMARY KEY AUTOINCREMENT,
   at         TEXT NOT NULL,
@@ -303,7 +310,23 @@ class KgStore:
     def create_handoff(self, h: dict[str, Any]) -> str:
         now = utcnow_iso()
         with self.conn() as c:
-            seq = c.execute("SELECT COUNT(*) AS n FROM handoffs WHERE term=? AND role_code=?", (h["term"], h["role_code"])).fetchone()["n"] + 1
+            # 单调序号表 + 写事务，避免按 COUNT 取号时因删除/并发产生重号；
+            # 兼容旧库：首次使用取已存在交接单的最大序号作为起点。
+            c.execute("BEGIN IMMEDIATE")
+            row = c.execute(
+                "SELECT last_seq FROM biz_sequences WHERE term=? AND role_code=?",
+                (h["term"], h["role_code"]),
+            ).fetchone()
+            existing = c.execute(
+                "SELECT MAX(CAST(substr(biz_no, -4) AS INTEGER)) AS n FROM handoffs WHERE term=? AND role_code=?",
+                (h["term"], h["role_code"]),
+            ).fetchone()
+            seq = max(row["last_seq"] if row else 0, existing["n"] or 0) + 1
+            c.execute(
+                "INSERT INTO biz_sequences(term, role_code, last_seq) VALUES (?,?,?) "
+                "ON CONFLICT(term, role_code) DO UPDATE SET last_seq=excluded.last_seq",
+                (h["term"], h["role_code"], seq),
+            )
             biz_no = f"{h['term']}-{h['role_code']}-{seq:04d}"
             c.execute(
                 """
@@ -336,6 +359,27 @@ class KgStore:
         with self.conn() as c:
             c.execute(f"UPDATE handoffs SET {sets} WHERE biz_no=?", (*fields.values(), biz_no))
         return self.get_handoff(biz_no)
+
+    # ---------- 数据保留（privacy.retention_days） ----------
+    def purge_expired(self, retention_days: int, now: str | None = None) -> dict[str, int]:
+        """清理超过保留期的审计 / 事件 / 交接单记录。
+
+        只允许由运维脚本显式调用，不在请求链路上自动删除，避免误删正在处理的数据。
+        时间均为 UTC 的 ISO 字符串，字典序与时间序一致，可直接比较。
+        """
+        if retention_days <= 0:
+            raise ValueError("retention_days 必须为正整数")
+        from datetime import datetime, timedelta
+
+        now_iso = now or utcnow_iso()
+        now_dt = datetime.fromisoformat(now_iso.replace("Z", "+00:00"))
+        cutoff = (now_dt - timedelta(days=retention_days)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        deleted: dict[str, int] = {}
+        with self.conn() as c:
+            for table, column in (("audit_log", "at"), ("events", "at"), ("handoffs", "registered_at")):
+                cur = c.execute(f"DELETE FROM {table} WHERE {column} < ?", (cutoff,))
+                deleted[table] = cur.rowcount
+        return deleted
 
 
 def _node(r: sqlite3.Row) -> dict[str, Any]:

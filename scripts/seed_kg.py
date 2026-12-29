@@ -6,7 +6,6 @@
 
 from __future__ import annotations
 
-import os
 import sys
 
 from app.adapters.kg_store import KgStore
@@ -15,8 +14,6 @@ from app.config import StartupConfigError, load_settings, student_ref
 
 
 def main() -> int:
-    if not os.environ.get("STUDENT_SALT"):
-        os.environ["STUDENT_SALT"] = "dev-salt-仅本地试点"  # 本地开发兜底；生产必须显式注入
     try:
         settings = load_settings()
     except StartupConfigError as exc:

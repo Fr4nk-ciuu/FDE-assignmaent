@@ -1,0 +1,46 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+      - name: 按锁文件安装（含哈希校验，确保可复现）
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.lock.txt
+      - name: 依赖一致性检查
+        run: python -m pip check
+      - name: 语法编译检查
+        run: python -m compileall -q app scripts tests
+      - name: 运行完整测试
+        run: python -m pytest -c pytest.ini
+
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: 依赖漏洞扫描
+        run: |
+          python -m pip install --upgrade pip pip-audit
+          pip-audit -r requirements.lock.txt

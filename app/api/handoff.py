@@ -52,13 +52,19 @@ def get_one(request: Request, biz_no: str, ctx: Session = Depends(authenticate))
     h = svc["store"].get_handoff(biz_no)
     if not h:
         raise InvalidInput("交接单不存在")
+    # 角色通过不等于数据范围通过：辅导员仍只能读取本班学生的交接单。
+    scope.assert_scope(svc["store"], ctx, h["student_ref"])
     return respond(ok(summarize(h)))
 
 
 @router.patch("/handoff/{biz_no}")
 def patch(request: Request, biz_no: str, body: HandoffPatch, ctx: Session = Depends(authenticate)):
     svc = services(request)
-    # 二次校验：写交接单前重查一次权限（防 TOCTOU）
+    # 二次校验：写交接单前重查一次权限与数据范围（防 TOCTOU）
     rbac.assert_role(svc["store"], ctx, "handoff", "update")
+    existing = svc["store"].get_handoff(biz_no)
+    if not existing:
+        raise InvalidInput("交接单不存在")
+    scope.assert_scope(svc["store"], ctx, existing["student_ref"])
     h = update_handoff(svc["store"], ctx, biz_no, body.model_dump(exclude_none=True))
     return respond(ok(h))
